@@ -1,0 +1,443 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>TICKR — Realtime Crypto Terminal</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            ink: '#0A0C10',
+            surface: '#12151C',
+            surface2: '#181C25',
+            line: '#232933',
+            up: '#16D97C',
+            down: '#FF4661',
+            amber: '#F5A623',
+            muted: '#6B7280',
+            muted2: '#454C58',
+          },
+          fontFamily: {
+            display: ['Space Grotesk', 'sans-serif'],
+            mono: ['JetBrains Mono', 'monospace'],
+          },
+        }
+      }
+    }
+  </script>
+  <style>
+    body {
+      background-color: #0A0C10;
+      background-image: 
+        radial-gradient(ellipse 900px 500px at 15% -10%, #F5A62314, transparent),
+        radial-gradient(ellipse 700px 500px at 100% 10%, #16D97C0f, transparent);
+    }
+    ::-webkit-scrollbar { width: 8px; height: 8px; }
+    ::-webkit-scrollbar-track { background: #0A0C10; }
+    ::-webkit-scrollbar-thumb { background: #181C25; border-radius: 4px; }
+
+    @keyframes scrollTicker {
+      from { transform: translateX(0); }
+      to { transform: translateX(-50%); }
+    }
+    .ticker-track {
+      animation: scrollTicker 42s linear infinite;
+    }
+    .ticker-track:hover {
+      animation-play-state: paused;
+    }
+
+    .flash-up {
+      animation: flashGreen 0.6s ease-out;
+    }
+    .flash-down {
+      animation: flashRed 0.6s ease-out;
+    }
+
+    @keyframes flashGreen {
+      0% { color: #16D97C; text-shadow: 0 0 8px rgba(22, 217, 124, 0.6); }
+      100% { color: inherit; text-shadow: none; }
+    }
+    @keyframes flashRed {
+      0% { color: #FF4661; text-shadow: 0 0 8px rgba(255, 70, 97, 0.6); }
+      100% { color: inherit; text-shadow: none; }
+    }
+  </style>
+</head>
+<body class="min-h-screen text-neutral-100 font-mono pb-16">
+
+  <header class="flex flex-wrap items-center justify-between gap-4 px-8 py-6 border-b border-line">
+    <div class="flex items-center gap-3.5">
+      <div class="w-9 h-9 border-2 border-amber rounded-lg flex items-center justify-center font-display font-bold text-amber text-base">₮</div>
+      <div>
+        <h1 class="font-display font-bold text-xl tracking-wide">TICKR</h1>
+        <div class="text-[11px] text-muted tracking-widest uppercase mt-0.5">Realtime WebSocket Terminal</div>
+      </div>
+    </div>
+    <div class="flex items-center gap-6 text-xs text-muted">
+      <div class="flex items-center gap-2">
+        <span id="liveDot" class="w-2.5 h-2.5 rounded-full bg-amber animate-pulse"></span>
+        <span id="statusText" class="font-semibold uppercase tracking-wider text-[11px]">Connecting Stream...</span>
+      </div>
+      <div id="clock" class="font-mono text-sm text-neutral-100 tracking-wider min-w-[90px]">--:--:--</div>
+    </div>
+  </header>
+
+  <!-- Ticker tape -->
+  <div class="relative overflow-hidden whitespace-nowrap bg-surface border-b border-line">
+    <div class="pointer-events-none absolute inset-y-0 left-0 w-16 z-10 bg-gradient-to-r from-surface to-transparent"></div>
+    <div class="pointer-events-none absolute inset-y-0 right-0 w-16 z-10 bg-gradient-to-l from-surface to-transparent"></div>
+    <div id="tickerTrack" class="ticker-track inline-flex py-3">
+      <span class="px-6 text-xs text-muted">Connecting to Binance WebSocket feeds...</span>
+    </div>
+  </div>
+
+  <main class="max-w-[1400px] mx-auto px-8 py-8">
+    <!-- Global stats -->
+    <section class="grid grid-cols-2 md:grid-cols-4 gap-3.5 mb-8" id="statGrid">
+      <div class="bg-surface border border-line rounded-xl p-4">
+        <div class="text-[11px] text-muted uppercase tracking-wider mb-2">Total Market Cap</div>
+        <div class="font-display text-xl font-bold" id="statMcap">—</div>
+        <div class="text-xs mt-1" id="statMcapChg">—</div>
+      </div>
+      <div class="bg-surface border border-line rounded-xl p-4">
+        <div class="text-[11px] text-muted uppercase tracking-wider mb-2">24h Volume</div>
+        <div class="font-display text-xl font-bold" id="statVol">—</div>
+        <div class="text-xs mt-1 text-muted">across all markets</div>
+      </div>
+      <div class="bg-surface border border-line rounded-xl p-4">
+        <div class="text-[11px] text-muted uppercase tracking-wider mb-2">BTC Dominance</div>
+        <div class="font-display text-xl font-bold" id="statDom">—</div>
+        <div class="text-xs mt-1 text-muted">of total market cap</div>
+      </div>
+      <div class="bg-surface border border-line rounded-xl p-4">
+        <div class="text-[11px] text-muted uppercase tracking-wider mb-2">Active Coins</div>
+        <div class="font-display text-xl font-bold" id="statActive">—</div>
+        <div class="text-xs mt-1 text-muted" id="statMarkets">— markets</div>
+      </div>
+    </section>
+
+    <!-- Gainers / Losers -->
+    <section class="grid grid-cols-1 md:grid-cols-2 gap-3.5 mb-8">
+      <div class="bg-surface border border-line rounded-xl p-4">
+        <div class="flex items-center justify-between mb-3">
+          <h3 class="font-display text-xs font-semibold uppercase tracking-widest text-muted">Top Gainers · 24h</h3>
+          <span class="text-up text-xs">▲</span>
+        </div>
+        <div id="gainersList" class="space-y-2 text-xs"></div>
+      </div>
+      <div class="bg-surface border border-line rounded-xl p-4">
+        <div class="flex items-center justify-between mb-3">
+          <h3 class="font-display text-xs font-semibold uppercase tracking-widest text-muted">Top Losers · 24h</h3>
+          <span class="text-down text-xs">▼</span>
+        </div>
+        <div id="losersList" class="space-y-2 text-xs"></div>
+      </div>
+    </section>
+
+    <div class="flex items-center justify-between mb-4 flex-wrap gap-2">
+      <h2 class="font-display text-sm font-semibold uppercase tracking-widest text-muted">Top Markets — Live Stream</h2>
+      <div class="text-[11px] text-muted2 tracking-wide flex items-center gap-2">
+        <span class="inline-block w-2 h-2 rounded-full bg-up animate-ping"></span>
+        Streaming tick-by-tick via Binance WS & CoinGecko API
+      </div>
+    </div>
+
+    <div id="content">
+      <div class="text-center py-20 text-muted text-sm">
+        <div class="w-6 h-6 border-2 border-line border-t-amber rounded-full mx-auto mb-4 animate-spin"></div>
+        Initializing Realtime Feeds...
+      </div>
+    </div>
+  </main>
+
+  <footer class="text-center py-8 text-[11px] text-muted2 tracking-wide">
+    TICKR Terminal · High-Frequency Stream · Powered by Binance WebSockets & CoinGecko API
+  </footer>
+
+  <script type="module">
+    import { animate, stagger } from "https://cdn.jsdelivr.net/npm/motion@11.11.13/+esm";
+
+    const COIN_COUNT = 18;
+    const GLOBAL_URL = `https://api.coingecko.com/api/v3/global`;
+    const COINS_URL = `https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&order=market_cap_desc&per_page=${COIN_COUNT}&page=1&sparkline=true&price_change_percentage=1h,24h,7d`;
+
+    let coinsData = [];
+    let coinMap = {}; // fast lookup symbol -> coin object
+    let ws = null;
+    let firstRender = true;
+
+    const contentEl = document.getElementById('content');
+    const tickerTrack = document.getElementById('tickerTrack');
+    const statusText = document.getElementById('statusText');
+    const liveDot = document.getElementById('liveDot');
+
+    // Utility Formatters
+    const fmtPrice = p => {
+      if (p === null || p === undefined || isNaN(p)) return '—';
+      if (p >= 1000) return '$' + p.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      if (p >= 1) return '$' + p.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 4 });
+      return '$' + p.toLocaleString('en-US', { minimumFractionDigits: 4, maximumFractionDigits: 6 });
+    };
+
+    const fmtCompact = n => n === null || n === undefined ? '—' : '$' + Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 2 }).format(n);
+    const fmtChange = c => c === null || c === undefined ? '—' : `${c >= 0 ? '+' : ''}${c.toFixed(2)}%`;
+    const changeClass = c => (c ?? 0) >= 0 ? 'text-up' : 'text-down';
+
+    function updateClock() {
+      document.getElementById('clock').textContent = new Date().toLocaleTimeString('en-US', { hour12: false });
+    }
+    setInterval(updateClock, 1000);
+    updateClock();
+
+    function sparklinePath(prices, w = 100, h = 32) {
+      if (!prices || prices.length < 2) return { d: '', up: true };
+      const min = Math.min(...prices), max = Math.max(...prices);
+      const range = (max - min) || 1;
+      const step = w / (prices.length - 1);
+      const pts = prices.map((p, i) => [i * step, h - ((p - min) / range) * h]);
+      const d = pts.map((pt, i) => (i === 0 ? 'M' : 'L') + pt[0].toFixed(1) + ',' + pt[1].toFixed(1)).join(' ');
+      return { d, up: prices[prices.length - 1] >= prices[0] };
+    }
+
+    // Load Metadata via CoinGecko once/periodically
+    async function initCoinsData() {
+      try {
+        const res = await fetch(COINS_URL);
+        if (!res.ok) throw new Error('Failed to fetch initial coins');
+        const data = await res.json();
+
+        coinsData = data;
+        coinMap = {};
+
+        coinsData.forEach(c => {
+          const sym = c.symbol.toLowerCase() + 'usdt';
+          coinMap[sym] = c;
+        });
+
+        if (firstRender) {
+          renderGridStructure();
+          firstRender = false;
+        }
+
+        updateUI();
+        connectBinanceWS();
+      } catch (e) {
+        console.error(e);
+        statusText.textContent = 'API Error - Retrying...';
+      }
+    }
+
+    // Global Stats
+    async function fetchGlobal() {
+      try {
+        const res = await fetch(GLOBAL_URL);
+        if (!res.ok) return;
+        const { data } = await res.json();
+
+        document.getElementById('statMcap').textContent = fmtCompact(data.total_market_cap.usd);
+        document.getElementById('statVol').textContent = fmtCompact(data.total_volume.usd);
+        document.getElementById('statDom').textContent = (data.market_cap_percentage.btc || 0).toFixed(1) + '%';
+        document.getElementById('statActive').textContent = (data.active_cryptocurrencies || 0).toLocaleString();
+
+        const mcapChg = data.market_cap_change_percentage_24h_usd;
+        const mcapChgEl = document.getElementById('statMcapChg');
+        mcapChgEl.textContent = fmtChange(mcapChg) + ' · 24h';
+        mcapChgEl.className = 'text-xs mt-1 ' + changeClass(mcapChg);
+        document.getElementById('statMarkets').textContent = (data.markets ?? 0).toLocaleString() + ' markets';
+      } catch (err) {
+        console.error(err);
+      }
+    }
+
+    // Connect to Binance Realtime Stream
+    function connectBinanceWS() {
+      if (ws) ws.close();
+
+      const streams = coinsData.map(c => `${c.symbol.toLowerCase()}usdt@ticker`).join('/');
+      ws = new WebSocket(`wss://stream.binance.com:9443/ws/${streams}`);
+
+      ws.onopen = () => {
+        statusText.textContent = 'WS LIVE Stream';
+        statusText.className = 'font-semibold uppercase tracking-wider text-[11px] text-up';
+        liveDot.className = 'w-2.5 h-2.5 rounded-full bg-up animate-pulse';
+      };
+
+      ws.onmessage = (event) => {
+        const msg = JSON.parse(event.data);
+        const symbol = msg.s?.toLowerCase();
+        const coin = coinMap[symbol];
+
+        if (coin) {
+          const oldPrice = coin.current_price;
+          const newPrice = parseFloat(msg.c);
+          const priceChangePercent = parseFloat(msg.P);
+
+          coin.current_price = newPrice;
+          coin.price_change_percentage_24h = priceChangePercent;
+
+          // Push new price into sparkline real-time array
+          if (coin.sparkline_in_7d?.price) {
+            coin.sparkline_in_7d.price.push(newPrice);
+            if (coin.sparkline_in_7d.price.length > 168) {
+              coin.sparkline_in_7d.price.shift();
+            }
+          }
+
+          updateCoinCardRealtime(coin, oldPrice, newPrice);
+          renderTicker();
+          renderGainersLosers();
+        }
+      };
+
+      ws.onerror = (err) => {
+        console.error("WS Error: ", err);
+        statusText.textContent = 'WS Connection Error';
+        liveDot.className = 'w-2.5 h-2.5 rounded-full bg-down';
+      };
+
+      ws.onclose = () => {
+        statusText.textContent = 'WS Reconnecting...';
+        liveDot.className = 'w-2.5 h-2.5 rounded-full bg-amber animate-pulse';
+        setTimeout(connectBinanceWS, 3000);
+      };
+    }
+
+    function renderGridStructure() {
+      contentEl.innerHTML = `<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5" id="grid"></div>`;
+      const grid = document.getElementById('grid');
+
+      coinsData.forEach(c => {
+        const card = document.createElement('div');
+        card.className = 'relative overflow-hidden bg-surface border border-line rounded-xl p-4 hover:border-neutral-600 transition-colors';
+        card.id = `card-${c.id}`;
+        card.innerHTML = `
+          <div class="absolute left-0 top-0 bottom-0 w-[3px] bg-muted2 transition-colors duration-500" id="edge-${c.id}"></div>
+          <div class="flex items-center justify-between mb-3.5">
+            <div class="flex items-center gap-2.5">
+              <img src="${c.image}" class="w-7 h-7 rounded-full bg-surface2" onerror="this.style.visibility='hidden'">
+              <div>
+                <div class="font-display text-sm font-semibold">${c.name}</div>
+                <div class="text-[11px] text-muted uppercase tracking-wide">${c.symbol}</div>
+              </div>
+            </div>
+            <span class="text-[10px] text-muted2 border border-line rounded px-1.5 py-0.5">#${c.market_cap_rank ?? '—'}</span>
+          </div>
+
+          <svg viewBox="0 0 100 32" class="w-full h-8 mb-2" preserveAspectRatio="none">
+            <path id="spark-${c.id}" d="" fill="none" stroke="#16D97C" stroke-width="1.5" vector-effect="non-scaling-stroke"/>
+          </svg>
+
+          <div class="flex items-baseline gap-2.5 mb-2.5 flex-wrap">
+            <div class="font-mono text-2xl font-bold transition-colors" id="price-${c.id}">${fmtPrice(c.current_price)}</div>
+            <div class="text-xs font-semibold px-2 py-0.5 rounded" id="chg24-${c.id}">${fmtChange(c.price_change_percentage_24h)}</div>
+          </div>
+
+          <div class="grid grid-cols-2 gap-1 text-[11px] text-muted border-t border-line pt-2.5">
+            <span>1h <span class="${changeClass(c.price_change_percentage_1h_in_currency)}" id="chg1h-${c.id}">${fmtChange(c.price_change_percentage_1h_in_currency)}</span></span>
+            <span class="text-right">7d <span class="${changeClass(c.price_change_percentage_7d_in_currency)}">${fmtChange(c.price_change_percentage_7d_in_currency)}</span></span>
+            <span>Mkt Cap <span class="text-neutral-300">${fmtCompact(c.market_cap)}</span></span>
+            <span class="text-right">Vol <span class="text-neutral-300">${fmtCompact(c.total_volume)}</span></span>
+          </div>
+        `;
+        grid.appendChild(card);
+      });
+
+      animate('#grid > div', { opacity: [0, 1], y: [12, 0] }, { duration: 0.4, delay: stagger(0.03) });
+    }
+
+    function updateCoinCardRealtime(c, oldPrice, newPrice) {
+      const priceEl = document.getElementById(`price-${c.id}`);
+      const chg24El = document.getElementById(`chg24-${c.id}`);
+      const sparkEl = document.getElementById(`spark-${c.id}`);
+      const edgeEl = document.getElementById(`edge-${c.id}`);
+
+      if (!priceEl) return;
+
+      priceEl.textContent = fmtPrice(newPrice);
+
+      const up = (c.price_change_percentage_24h || 0) >= 0;
+      chg24El.textContent = fmtChange(c.price_change_percentage_24h);
+      chg24El.className = `text-xs font-semibold px-2 py-0.5 rounded ${up ? 'text-up bg-up/10' : 'text-down bg-down/10'}`;
+
+      // Update Sparkline
+      const spark = sparklinePath(c.sparkline_in_7d?.price || []);
+      if (sparkEl) {
+        sparkEl.setAttribute('d', spark.d);
+        sparkEl.setAttribute('stroke', spark.up ? '#16D97C' : '#FF4661');
+      }
+
+      // Live Tick Visual Flash Effect
+      if (oldPrice && oldPrice !== newPrice) {
+        const isUp = newPrice > oldPrice;
+        const colorClass = isUp ? 'flash-up' : 'flash-down';
+
+        priceEl.classList.remove('flash-up', 'flash-down');
+        void priceEl.offsetWidth; // trigger reflow
+        priceEl.classList.add(colorClass);
+
+        if (edgeEl) {
+          edgeEl.style.backgroundColor = isUp ? '#16D97C' : '#FF4661';
+          setTimeout(() => { edgeEl.style.backgroundColor = '#454C58'; }, 600);
+        }
+      }
+    }
+
+    function updateUI() {
+      coinsData.forEach(c => updateCoinCardRealtime(c, c.current_price, c.current_price));
+      renderTicker();
+      renderGainersLosers();
+    }
+
+    function renderTicker() {
+      const items = coinsData.map(c => {
+        const up = (c.price_change_percentage_24h || 0) >= 0;
+        return `<span class="inline-flex items-center gap-2 px-6 border-r border-line text-xs">
+          <span class="text-muted font-medium">${c.symbol.toUpperCase()}</span>
+          <span class="font-semibold">${fmtPrice(c.current_price)}</span>
+          <span class="${up ? 'text-up' : 'text-down'}">${fmtChange(c.price_change_percentage_24h)}</span>
+        </span>`;
+      }).join('');
+      tickerTrack.innerHTML = items + items;
+    }
+
+    function renderGainersLosers() {
+      const sorted = [...coinsData].filter(c => c.price_change_percentage_24h !== null)
+        .sort((a, b) => b.price_change_percentage_24h - a.price_change_percentage_24h);
+
+      const gainers = sorted.slice(0, 5);
+      const losers = sorted.slice(-5).reverse();
+
+      const row = c => `
+        <div class="flex items-center justify-between">
+          <div class="flex items-center gap-2">
+            <img src="${c.image}" class="w-4 h-4 rounded-full" onerror="this.style.visibility='hidden'">
+            <span class="text-neutral-300">${c.symbol.toUpperCase()}</span>
+          </div>
+          <div class="flex items-center gap-3">
+            <span class="text-neutral-400 font-mono">${fmtPrice(c.current_price)}</span>
+            <span class="${changeClass(c.price_change_percentage_24h)} font-semibold w-16 text-right">${fmtChange(c.price_change_percentage_24h)}</span>
+          </div>
+        </div>`;
+
+      document.getElementById('gainersList').innerHTML = gainers.map(row).join('') || '<div class="text-muted">—</div>';
+      document.getElementById('losersList').innerHTML = losers.map(row).join('') || '<div class="text-muted">—</div>';
+    }
+
+    // Init App
+    fetchGlobal();
+    initCoinsData();
+
+    // Refresh CoinGecko full metadata every 60 seconds
+    setInterval(() => {
+      fetchGlobal();
+      initCoinsData();
+    }, 60000);
+  </script>
+</body>
+</html>
